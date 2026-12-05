@@ -1,0 +1,67 @@
+import os,json,hmac,uuid,urllib.request
+import boto3
+from flask import Blueprint,request,jsonify
+from botocore.exceptions import ClientError
+bp=Blueprint("generation",__name__)
+def store():
+    return boto3.client("s3",endpoint_url="https://"+os.environ["R2_ACCOUNT_ID"]+".r2.cloudflarestorage.com",aws_access_key_id=os.environ["R2_ACCESS_KEY_ID"],aws_secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"],region_name="auto")
+def bucket(): return os.environ["R2_BUCKET_NAME"]
+def put(s,k,d): s.put_object(Bucket=bucket(),Key=k,Body=json.dumps(d).encode(),ContentType="application/json")
+def get(s,k): return json.loads(s.get_object(Bucket=bucket(),Key=k)["Body"].read())
+def api(method,path,payload=None):
+    req=urllib.request.Request("https://api.piapi.ai/api/v1/task"+path,data=json.dumps(payload).encode() if payload else None,headers={"x-api-key":os.environ["PIAPI_API_KEY"],"Content-Type":"application/json"},method=method)
+    with urllib.request.urlopen(req,timeout=20) as r: d=json.load(r)
+    if d.get("code")!=200: raise RuntimeError("PiAPI rejected request")
+    return d["data"]
+@bp.before_request
+def auth():
+    secret=os.getenv("STUDIO_ADMIN_TOKEN","")
+    if not secret or not hmac.compare_digest(request.headers.get("Authorization",""),"Bearer "+secret): return jsonify(error="Admin token required"),401
+@bp.post("/generation/start")
+def start():
+    if os.getenv("GENERATION_ENABLED")!="true": return jsonify(error="Generation disabled"),403
+    f=request.files.get("photo")
+    if not f: return jsonify(error="Reference photo required"),400
+    raw=f.read(10000001)
+    if len(raw)>10000000 or not (raw.startswith(b"\xff\xd8\xff") or raw.startswith(b"\x89PNG\r\n\x1a\n")): return jsonify(error="JPEG or PNG under 10 MB required"),400
+    s=store(); job=uuid.uuid4().hex
+    # One lifetime batch reservation, conditional write prevents concurrent spending.
+    try: s.put_object(Bucket=bucket(),Key="generation/budget-lock.json",Body=json.dumps({"job":job,"reserved_usd":1.8}).encode(),IfNoneMatch="*")
+    except ClientError: return jsonify(error="Budget already reserved or storage unavailable"),409
+    key="generation/"+job+"/reference"
+    s.put_object(Bucket=bucket(),Key=key,Body=raw,ContentType="image/jpeg" if raw.startswith(b"\xff") else "image/png")
+    actions=["blink naturally","turn head gently left and return to neutral","turn head gently right and return to neutral","smile and return to neutral","nod gently and return to neutral","breathe naturally with subtle idle movement"]
+    d={"job":job,"reference":key,"tasks":[{"action":a,"status":"queued"} for a in actions]}
+    put(s,"generation/"+job+"/state.json",d)
+    return jsonify(d)
+@bp.post("/generation/step")
+def step():
+    s=store(); job=str((request.get_json(silent=True) or {}).get("job",""))
+    if len(job)!=32 or any(c not in "0123456789abcdef" for c in job): return jsonify(error="Invalid job"),400
+    k="generation/"+job+"/state.json"; d=get(s,k)
+    for i,t in enumerate(d["tasks"]):
+        if t["status"]=="completed" or t["status"]=="failed": continue
+        if t["status"]=="submitting": break
+        if t["status"]=="queued":
+            if os.getenv("GENERATION_ENABLED")!="true": break
+            try: s.put_object(Bucket=bucket(),Key=k+".claim."+str(i),Body=b"reserved",IfNoneMatch="*")
+            except ClientError: break
+            t["status"]="submitting";put(s,k,d)
+            url=s.generate_presigned_url("get_object",Params={"Bucket":bucket(),"Key":d["reference"]},ExpiresIn=3600)
+            try:
+                result=api("POST","",{"model":"kling","task_type":"video_generation","input":{"version":"3.0","mode":"std","duration":3,"enable_audio":False,"image_url":url,"image_tail_url":url,"prompt":"Fixed camera, preserve identity and lighting. "+t["action"]},"config":{"service_mode":"public"}})
+                t.update(status="pending",task_id=result["task_id"])
+            except Exception: t["status"]="submitting";t["error"]="Submission uncertain; manual reconciliation required"
+            put(s,k,d);break
+        result=api("GET","/"+t["task_id"])
+        if result["status"]=="completed":
+            url=result["output"]["video"]
+            if not url.startswith("https://"): raise RuntimeError("Invalid output URL")
+            with urllib.request.urlopen(url,timeout=25) as r: raw=r.read(50000001)
+            if len(raw)>50000000: raise RuntimeError("Video too large")
+            key="generation/"+job+"/"+str(i)+".mp4"
+            s.put_object(Bucket=bucket(),Key=key,Body=raw,ContentType="video/mp4")
+            t.update(status="completed",asset=key)
+        elif result["status"]=="failed": t["status"]="failed"
+        put(s,k,d);break
+    return jsonify(d)
