@@ -85,6 +85,8 @@ def step():
                 for secret in [os.getenv("PIAPI_API_KEY",""),os.getenv("R2_SECRET_ACCESS_KEY","")]:
                     if secret: detail=detail.replace(secret,"[redacted]")
                 t["provider_detail"]=detail[:500]
+                if e.code==403 and "1010" in detail:
+                    t["error"]="PiAPI gateway denied HTTP client (Cloudflare 1010); contact PiAPI support"
                 d["pause_reason"]="Provider submission error; review before continuing"
                 d["submission_hold"]=True
             except Exception as e:
@@ -173,3 +175,14 @@ def current():
         return jsonify(get(s,"generation/"+lock["job"]+"/state.json"))
     except ClientError:
         return jsonify(error="No accessible existing job"),404
+
+@bp.post("/generation/diagnostic")
+def diagnostic():
+    try:
+        api("GET","/00000000-0000-0000-0000-000000000000")
+        return jsonify(result="Provider reachable")
+    except urllib.error.HTTPError as e:
+        detail=e.read(1024).decode("utf-8","replace")
+        return jsonify(http_status=e.code,cloudflare_1010="1010" in detail,paid_submission=False)
+    except Exception as e:
+        return jsonify(result=type(e).__name__,paid_submission=False)
