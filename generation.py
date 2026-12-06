@@ -43,19 +43,25 @@ def step():
     k="generation/"+job+"/state.json"; d=get(s,k)
     for i,t in enumerate(d["tasks"]):
         if t["status"]=="completed" or t["status"]=="failed": continue
-        if t["status"]=="submitting": break
+        if t["status"] in ("submitting","uncertain"): continue
         if t["status"]=="queued":
             if os.getenv("GENERATION_ENABLED")!="true": break
             try: s.put_object(Bucket=bucket(),Key=k+".claim."+str(i),Body=b"reserved",IfNoneMatch="*")
-            except ClientError: break
+            except ClientError: continue
             t["status"]="submitting";put(s,k,d)
             url=s.generate_presigned_url("get_object",Params={"Bucket":bucket(),"Key":d["reference"]},ExpiresIn=3600)
             try:
                 result=api("POST","",{"model":"kling","task_type":"video_generation","input":{"version":"3.0","mode":"std","duration":3,"enable_audio":False,"image_url":url,"image_tail_url":url,"prompt":"Fixed camera, preserve identity and lighting. "+t["action"]},"config":{"service_mode":"public"}})
                 t.update(status="pending",task_id=result["task_id"])
-            except Exception: t["status"]="submitting";t["error"]="Submission uncertain; manual reconciliation required"
+            except Exception: t["status"]="uncertain";t["error"]="Submission uncertain; do not retry automatically"
             put(s,k,d);break
-        result=api("GET","/"+t["task_id"])
+        try:
+            result=api("GET","/"+t["task_id"])
+        except Exception:
+            t["poll_errors"]=t.get("poll_errors",0)+1
+            if t["poll_errors"]>=5: t["status"]="uncertain"
+            put(s,k,d)
+            continue
         if result["status"]=="completed":
             url=result["output"]["video"]
             if not url.startswith("https://"): raise RuntimeError("Invalid output URL")
