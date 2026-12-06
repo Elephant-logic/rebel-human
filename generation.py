@@ -49,7 +49,7 @@ def step():
     s=store(); job=str((request.get_json(silent=True) or {}).get("job",""))
     if len(job)!=32 or any(c not in "0123456789abcdef" for c in job): return jsonify(error="Invalid job"),400
     k="generation/"+job+"/state.json"; d=get(s,k)
-    if d.get("credit_retry_after",0)>time.time(): return jsonify(d)
+    if d.get("submission_hold") or d.get("credit_retry_after",0)>time.time(): return jsonify(d)
     for i,t in enumerate(d["tasks"]):
         if t["status"]=="completed" or t["status"]=="failed": continue
         if t["status"] in ("submitting","uncertain"): continue
@@ -69,7 +69,20 @@ def step():
                 put(s,k,d)
                 s.delete_object(Bucket=bucket(),Key=k+".claim."+str(i))
                 return jsonify(d)
-            except Exception: t["status"]="uncertain";t["error"]="Submission uncertain; do not retry automatically"
+            except urllib.error.HTTPError as e:
+                t["status"]="uncertain"
+                t["error"]="PiAPI HTTP "+str(e.code)
+                import re
+                detail=e.read(2048).decode("utf-8","replace")
+                detail=re.sub(r'https?://[^\s"<>]+','[URL redacted]',detail)
+                for secret in [os.getenv("PIAPI_API_KEY",""),os.getenv("R2_SECRET_ACCESS_KEY","")]:
+                    if secret: detail=detail.replace(secret,"[redacted]")
+                t["provider_detail"]=detail[:500]
+                d["pause_reason"]="Provider submission error; review before continuing"
+                d["submission_hold"]=True
+            except Exception as e:
+                t["status"]="uncertain";t["error"]="Submission uncertain: "+type(e).__name__
+                d["submission_hold"]=True
             if t["status"]=="pending":
                 d.pop("pause_reason",None)
                 d.pop("credit_retry_after",None)
