@@ -1,5 +1,7 @@
 import os,json,hmac,uuid,urllib.request
 import boto3
+import tempfile, subprocess, pathlib
+from vision import inspect_frames
 from flask import Blueprint,request,jsonify
 from botocore.exceptions import ClientError
 bp=Blueprint("generation",__name__)
@@ -61,7 +63,24 @@ def step():
             if len(raw)>50000000: raise RuntimeError("Video too large")
             key="generation/"+job+"/"+str(i)+".mp4"
             s.put_object(Bucket=bucket(),Key=key,Body=raw,ContentType="video/mp4")
-            t.update(status="completed",asset=key)
+            t.update(status="completed",asset=key,review={"decision":"unreviewed"})
+            if os.getenv("VISION_REVIEW_ENABLED")=="true":
+                try:
+                    with tempfile.TemporaryDirectory() as tmp:
+                        p=pathlib.Path(tmp)
+                        (p/"clip.mp4").write_bytes(raw)
+                        ref=s.get_object(Bucket=bucket(),Key=d["reference"])["Body"].read()
+                        (p/"reference").write_bytes(ref)
+                        import imageio_ffmpeg
+                        ff=imageio_ffmpeg.get_ffmpeg_exe()
+                        subprocess.run([ff,"-y","-i",str(p/"reference"),"-vf","scale=640:-2","-frames:v","1",str(p/"ref.jpg")],check=True,capture_output=True,timeout=20)
+                        subprocess.run([ff,"-i",str(p/"clip.mp4"),"-vf","fps=2,scale=640:-2","-frames:v","8",str(p/"frame%02d.jpg")],check=True,capture_output=True,timeout=30)
+                        frames=[x.read_bytes() for x in sorted(p.glob("frame*.jpg"))]
+                        if not frames: raise ValueError("No frames")
+                        t["review"]=inspect_frames((p/"ref.jpg").read_bytes(),frames,t["action"])
+                except Exception:
+                    t["review"]={"decision":"unreviewed","reason":"Frame extraction or vision request failed"}
+            t["library_eligible"]=t["review"]["decision"]=="accept"
         elif result["status"]=="failed": t["status"]="failed"
         put(s,k,d);break
     return jsonify(d)
