@@ -116,7 +116,18 @@ def step():
                 t["error"]="Provider finished but video URL missing; output keys: "+str(list(output.keys()))
                 put(s,k,d);continue
             if not url.startswith("https://"): raise RuntimeError("Invalid output URL")
-            with urllib.request.urlopen(url,timeout=25) as r: raw=r.read(50000001)
+            try:
+                with requests.get(url,timeout=(10,25),stream=True) as response:
+                    response.raise_for_status()
+                    buf=bytearray()
+                    for chunk in response.iter_content(65536):
+                        buf.extend(chunk)
+                        if len(buf)>50000000: raise ValueError("Video too large")
+                    raw=bytes(buf)
+            except Exception as exc:
+                t["error"]="Video download failed: "+type(exc).__name__
+                if getattr(exc,"response",None) is not None: t["download_http_status"]=exc.response.status_code
+                put(s,k,d);continue
             if len(raw)>50000000: raise RuntimeError("Video too large")
             key="generation/"+job+"/"+str(i)+".mp4"
             s.put_object(Bucket=bucket(),Key=key,Body=raw,ContentType="video/mp4")
