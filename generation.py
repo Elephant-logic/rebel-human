@@ -1,4 +1,4 @@
-import os,json,hmac,uuid,urllib.request
+import os,json,hmac,uuid,urllib.request,urllib.error,time
 import boto3
 import tempfile, subprocess, pathlib
 from vision import inspect_frames
@@ -10,10 +10,18 @@ def store():
 def bucket(): return os.environ["R2_BUCKET_NAME"]
 def put(s,k,d): s.put_object(Bucket=bucket(),Key=k,Body=json.dumps(d).encode(),ContentType="application/json")
 def get(s,k): return json.loads(s.get_object(Bucket=bucket(),Key=k)["Body"].read())
+class CreditExhausted(Exception): pass
 def api(method,path,payload=None):
     req=urllib.request.Request("https://api.piapi.ai/api/v1/task"+path,data=json.dumps(payload).encode() if payload else None,headers={"x-api-key":os.environ["PIAPI_API_KEY"],"Content-Type":"application/json"},method=method)
-    with urllib.request.urlopen(req,timeout=20) as r: d=json.load(r)
-    if d.get("code")!=200: raise RuntimeError("PiAPI rejected request")
+    try:
+        with urllib.request.urlopen(req,timeout=20) as r: d=json.load(r)
+    except urllib.error.HTTPError as e:
+        if e.code==402: raise CreditExhausted()
+        raise
+    if d.get("code")!=200:
+        msg=str(d.get("message","")).lower()
+        if any(x in msg for x in ("insufficient credit","insufficient balance","not enough credit","insufficient funds")): raise CreditExhausted()
+        raise RuntimeError("PiAPI rejected request")
     return d["data"]
 @bp.before_request
 def auth():
@@ -41,6 +49,7 @@ def step():
     s=store(); job=str((request.get_json(silent=True) or {}).get("job",""))
     if len(job)!=32 or any(c not in "0123456789abcdef" for c in job): return jsonify(error="Invalid job"),400
     k="generation/"+job+"/state.json"; d=get(s,k)
+    if d.get("credit_retry_after",0)>time.time(): return jsonify(d)
     for i,t in enumerate(d["tasks"]):
         if t["status"]=="completed" or t["status"]=="failed": continue
         if t["status"] in ("submitting","uncertain"): continue
@@ -53,7 +62,17 @@ def step():
             try:
                 result=api("POST","",{"model":"kling","task_type":"video_generation","input":{"version":"3.0","mode":"std","duration":3,"enable_audio":False,"image_url":url,"image_tail_url":url,"prompt":"Fixed camera, preserve identity and lighting. "+t["action"]},"config":{"service_mode":"public"}})
                 t.update(status="pending",task_id=result["task_id"])
+            except CreditExhausted:
+                t["status"]="queued"
+                d["pause_reason"]="PiAPI insufficient credit"
+                d["credit_retry_after"]=time.time()+900
+                put(s,k,d)
+                s.delete_object(Bucket=bucket(),Key=k+".claim."+str(i))
+                return jsonify(d)
             except Exception: t["status"]="uncertain";t["error"]="Submission uncertain; do not retry automatically"
+            if t["status"]=="pending":
+                d.pop("pause_reason",None)
+                d.pop("credit_retry_after",None)
             put(s,k,d);break
         try:
             result=api("GET","/"+t["task_id"])
