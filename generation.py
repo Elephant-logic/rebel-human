@@ -89,4 +89,14 @@ def step():
             t["library_eligible"]=t["review"]["decision"]=="accept"
         elif result["status"]=="failed": t["status"]="failed"
         put(s,k,d);break
+    else:
+        # Recovery is opt-in until actual provider pricing is verified.
+        if os.getenv("RECOVERY_ENABLED")=="true" and len(d["tasks"])<8:
+            for i,t in enumerate(d["tasks"][:6]):
+                if t["status"]=="failed" or t.get("review",{}).get("decision")=="reject":
+                    if any(x.get("retry_of")==i for x in d["tasks"]): continue
+                    try: s.put_object(Bucket=bucket(),Key=k+".recovery."+str(i),Body=b"reserved",IfNoneMatch="*")
+                    except ClientError: continue
+                    d["tasks"].append({"action":t["action"],"status":"queued","retry_of":i})
+                    put(s,k,d);break
     return jsonify(d)
