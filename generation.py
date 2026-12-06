@@ -54,14 +54,16 @@ def step():
         if t["status"]=="completed" or t["status"]=="failed": continue
         if t["status"] in ("submitting","uncertain") and not t.get("task_id"): continue
         if t["status"]=="queued":
+            if any(x.get("diagnostic_test") for x in d["tasks"]): continue
             if os.getenv("GENERATION_ENABLED")!="true" or d.get("submission_hold") or d.get("credit_retry_after",0)>time.time(): continue
             try: s.put_object(Bucket=bucket(),Key=k+".claim."+str(i),Body=b"reserved",IfNoneMatch="*")
             except ClientError: continue
-            t["status"]="submitting";put(s,k,d)
+            t["status"]="submitting";t["diagnostic_test"]=True;put(s,k,d)
             url=s.generate_presigned_url("get_object",Params={"Bucket":bucket(),"Key":d["reference"]},ExpiresIn=3600)
             try:
                 result=api("POST","",{"model":"kling","task_type":"video_generation","input":{"version":"3.0","mode":"std","duration":3,"enable_audio":False,"image_url":url,"image_tail_url":url,"prompt":"Fixed camera, preserve identity and lighting. "+t["action"]},"config":{"service_mode":"public"}})
-                t.update(status="pending",task_id=result["task_id"])
+                t.update(status="pending",task_id=result["task_id"],provider_status=result.get("status"))
+                put(s,k,d)
             except CreditExhausted:
                 t["status"]="queued"
                 d["pause_reason"]="PiAPI insufficient credit"
@@ -94,6 +96,7 @@ def step():
             t["error"]="Polling interrupted; will retry saved task ID"
             put(s,k,d)
             continue
+        t["provider_status"]=result.get("status")
         if result["status"]=="completed":
             url=result["output"]["video"]
             if not url.startswith("https://"): raise RuntimeError("Invalid output URL")
@@ -123,7 +126,7 @@ def step():
         put(s,k,d);break
     else:
         # Recovery is opt-in until actual provider pricing is verified.
-        if os.getenv("RECOVERY_ENABLED")=="true" and len(d["tasks"])<8:
+        if False: # Recovery disabled during diagnostic test
             for i,t in enumerate(d["tasks"][:6]):
                 if t["status"]=="failed" or t.get("review",{}).get("decision")=="reject":
                     if any(x.get("retry_of")==i for x in d["tasks"]): continue
