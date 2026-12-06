@@ -105,8 +105,16 @@ def step():
             put(s,k,d)
             continue
         t["provider_status"]=result.get("status")
-        if result["status"]=="completed":
-            url=result["output"]["video"]
+        t.pop("provider_detail",None)
+        t.pop("error",None)
+        put(s,k,d)
+        if str(result.get("status","")).lower() in ("completed","finished","succeeded","success"):
+            output=result.get("output") or {}
+            url=output.get("video")
+            if isinstance(url,dict): url=url.get("url")
+            if not isinstance(url,str):
+                t["error"]="Provider finished but video URL missing; output keys: "+str(list(output.keys()))
+                put(s,k,d);continue
             if not url.startswith("https://"): raise RuntimeError("Invalid output URL")
             with urllib.request.urlopen(url,timeout=25) as r: raw=r.read(50000001)
             if len(raw)>50000000: raise RuntimeError("Video too large")
@@ -130,7 +138,7 @@ def step():
                 except Exception:
                     t["review"]={"decision":"unreviewed","reason":"Frame extraction or vision request failed"}
             t["library_eligible"]=t["review"]["decision"]=="accept"
-        elif result["status"]=="failed": t["status"]="failed"
+        elif str(result.get("status","")).lower() in ("failed","error"): t["status"]="failed"
         put(s,k,d);break
     else:
         # Recovery is opt-in until actual provider pricing is verified.
