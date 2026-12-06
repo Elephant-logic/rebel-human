@@ -100,3 +100,9 @@ def step():
                     d["tasks"].append({"action":t["action"],"status":"queued","retry_of":i})
                     put(s,k,d);break
     return jsonify(d)
+
+@bp.post("/generation/status")
+def status():
+    job=str((request.get_json(silent=True) or {}).get("job",""))
+    if len(job)!=32 or any(c not in "0123456789abcdef" for c in job): return jsonify(error="Invalid job"),400
+    return jsonify(get(store(),"generation/"+job+"/state.json"))
