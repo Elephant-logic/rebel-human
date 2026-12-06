@@ -1,5 +1,6 @@
 import os,json,hmac,uuid,urllib.request,urllib.error,time
 import boto3
+import requests
 import tempfile, subprocess, pathlib
 from vision import inspect_frames
 from flask import Blueprint,request,jsonify
@@ -12,12 +13,12 @@ def put(s,k,d): s.put_object(Bucket=bucket(),Key=k,Body=json.dumps(d).encode(),C
 def get(s,k): return json.loads(s.get_object(Bucket=bucket(),Key=k)["Body"].read())
 class CreditExhausted(Exception): pass
 def api(method,path,payload=None):
-    req=urllib.request.Request("https://api.piapi.ai/api/v1/task"+path,data=json.dumps(payload).encode() if payload else None,headers={"x-api-key":os.environ["PIAPI_API_KEY"],"Content-Type":"application/json"},method=method)
-    try:
-        with urllib.request.urlopen(req,timeout=20) as r: d=json.load(r)
-    except urllib.error.HTTPError as e:
-        if e.code==402: raise CreditExhausted()
-        raise
+    response=requests.request(method,"https://api.piapi.ai/api/v1/task"+path,json=payload,headers={"x-api-key":os.environ["PIAPI_API_KEY"],"Accept":"application/json"},timeout=30,allow_redirects=False)
+    if response.status_code==402: raise CreditExhausted()
+    if not response.ok:
+        import io
+        raise urllib.error.HTTPError(response.url,response.status_code,"Provider HTTP error",{},io.BytesIO(response.content))
+    d=response.json()
     if not (isinstance(d.get("data"),dict) and d["data"].get("task_id")) and str(d.get("code"))!="200":
         msg=str(d.get("message","")).lower()
         if any(x in msg for x in ("insufficient credit","insufficient balance","not enough credit","insufficient funds")): raise CreditExhausted()
