@@ -187,3 +187,25 @@ def diagnostic():
         return jsonify(http_status=e.code,cloudflare_1010="1010" in detail,paid_submission=False)
     except Exception as e:
         return jsonify(result=type(e).__name__,paid_submission=False)
+
+@bp.post("/generation/test-existing")
+def test_existing():
+    s=store()
+    lock=get(s,"generation/budget-lock.json")
+    k="generation/"+lock["job"]+"/state.json"
+    d=get(s,k)
+    if any(t.get("diagnostic_test") or t.get("task_id") for t in d["tasks"]):
+        return jsonify(error="Existing test or provider task must be reconciled first"),409
+    candidates=[t for t in d["tasks"] if t.get("provider_detail","").strip()=="error code: 1010"]
+    if not candidates: return jsonify(error="No explicitly gateway-rejected task available"),409
+    i=d["tasks"].index(candidates[0])
+    try: s.put_object(Bucket=bucket(),Key=k+".gateway-test",Body=b"reserved",IfNoneMatch="*")
+    except ClientError: return jsonify(error="Test already reserved"),409
+    t=d["tasks"][i]
+    t.update(status="queued")
+    t.pop("error",None)
+    d.pop("submission_hold",None)
+    d.pop("pause_reason",None)
+    put(s,k,d)
+    s.delete_object(Bucket=bucket(),Key=k+".claim."+str(i))
+    return jsonify(d)
