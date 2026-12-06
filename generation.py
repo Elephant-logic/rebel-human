@@ -37,7 +37,12 @@ def start():
     s=store(); job=uuid.uuid4().hex
     # One lifetime batch reservation, conditional write prevents concurrent spending.
     try: s.put_object(Bucket=bucket(),Key="generation/budget-lock.json",Body=json.dumps({"job":job,"reserved_usd":1.8}).encode(),IfNoneMatch="*")
-    except ClientError: return jsonify(error="Budget already reserved or storage unavailable"),409
+    except ClientError:
+        try:
+            existing=get(s,"generation/budget-lock.json")
+            return jsonify(get(s,"generation/"+existing["job"]+"/state.json"))
+        except Exception:
+            return jsonify(error="Existing reservation or storage unavailable; no new submission"),409
     key="generation/"+job+"/reference"
     s.put_object(Bucket=bucket(),Key=key,Body=raw,ContentType="image/jpeg" if raw.startswith(b"\xff") else "image/png")
     actions=["blink naturally","turn head gently left and return to neutral","turn head gently right and return to neutral","smile and return to neutral","nod gently and return to neutral","breathe naturally with subtle idle movement"]
@@ -159,3 +164,12 @@ def recover():
     d["submission_hold"]=True
     put(s,k,d)
     return jsonify(d)
+
+@bp.post("/generation/current")
+def current():
+    s=store()
+    try:
+        lock=get(s,"generation/budget-lock.json")
+        return jsonify(get(s,"generation/"+lock["job"]+"/state.json"))
+    except ClientError:
+        return jsonify(error="No accessible existing job"),404
