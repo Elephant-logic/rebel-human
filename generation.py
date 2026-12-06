@@ -18,11 +18,11 @@ def api(method,path,payload=None):
     except urllib.error.HTTPError as e:
         if e.code==402: raise CreditExhausted()
         raise
-    if d.get("code")!=200:
+    if not (isinstance(d.get("data"),dict) and d["data"].get("task_id")) and str(d.get("code"))!="200":
         msg=str(d.get("message","")).lower()
         if any(x in msg for x in ("insufficient credit","insufficient balance","not enough credit","insufficient funds")): raise CreditExhausted()
         raise RuntimeError("PiAPI rejected request")
-    return d["data"]
+    return d.get("data",d)
 @bp.before_request
 def auth():
     secret=os.getenv("STUDIO_ADMIN_TOKEN","")
@@ -49,12 +49,12 @@ def step():
     s=store(); job=str((request.get_json(silent=True) or {}).get("job",""))
     if len(job)!=32 or any(c not in "0123456789abcdef" for c in job): return jsonify(error="Invalid job"),400
     k="generation/"+job+"/state.json"; d=get(s,k)
-    if d.get("submission_hold") or d.get("credit_retry_after",0)>time.time(): return jsonify(d)
+    
     for i,t in enumerate(d["tasks"]):
         if t["status"]=="completed" or t["status"]=="failed": continue
-        if t["status"] in ("submitting","uncertain"): continue
+        if t["status"] in ("submitting","uncertain") and not t.get("task_id"): continue
         if t["status"]=="queued":
-            if os.getenv("GENERATION_ENABLED")!="true": break
+            if os.getenv("GENERATION_ENABLED")!="true" or d.get("submission_hold") or d.get("credit_retry_after",0)>time.time(): continue
             try: s.put_object(Bucket=bucket(),Key=k+".claim."+str(i),Body=b"reserved",IfNoneMatch="*")
             except ClientError: continue
             t["status"]="submitting";put(s,k,d)
@@ -91,7 +91,7 @@ def step():
             result=api("GET","/"+t["task_id"])
         except Exception:
             t["poll_errors"]=t.get("poll_errors",0)+1
-            if t["poll_errors"]>=5: t["status"]="uncertain"
+            t["error"]="Polling interrupted; will retry saved task ID"
             put(s,k,d)
             continue
         if result["status"]=="completed":
@@ -138,3 +138,21 @@ def status():
     job=str((request.get_json(silent=True) or {}).get("job",""))
     if len(job)!=32 or any(c not in "0123456789abcdef" for c in job): return jsonify(error="Invalid job"),400
     return jsonify(get(store(),"generation/"+job+"/state.json"))
+
+@bp.post("/generation/recover")
+def recover():
+    data=request.get_json(silent=True) or {}
+    job=str(data.get("job",""))
+    if len(job)!=32 or any(c not in "0123456789abcdef" for c in job): return jsonify(error="Invalid job"),400
+    s=store(); k="generation/"+job+"/state.json"; d=get(s,k)
+    mapping=data.get("tasks",{})
+    for idx,tid in mapping.items():
+        i=int(idx); tid=str(uuid.UUID(tid))
+        if i<0 or i>=len(d["tasks"]): return jsonify(error="Invalid index"),400
+        result=api("GET","/"+tid)
+        if result.get("task_id")!=tid or d["tasks"][i]["action"] not in result.get("input",{}).get("prompt",""): return jsonify(error="Task does not match movement"),400
+        if any(t.get("task_id")==tid for j,t in enumerate(d["tasks"]) if j!=i): return jsonify(error="Duplicate task ID"),400
+        d["tasks"][i].update(task_id=tid,status="pending")
+    d["submission_hold"]=True
+    put(s,k,d)
+    return jsonify(d)
