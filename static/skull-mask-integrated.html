@@ -1,4 +1,4 @@
-<!doctype html><html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Rebel Human — Photo Face Jaw Lab</title><style>body{margin:0; background:#10141e;color:white;font:16px system-ui;max-width:600px;margin:auto;padding:16px}#view{height:380px;background:#253047;border-radius:16px;overflow:hidden;position:relative}#photoPreview{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:none;pointer-events:none;z-index:2}#view canvas{position:relative;z-index:1}input,textarea,button{box-sizing:border-box;width:100%;padding:12px;margin:8px 0;font:inherit}button{background:#5746d8;color:white;border:0;border-radius:10px}</style><a href="/" style="color:white">Back to Connect</a><h2>Rebel Human — 3D Skull + Photo Mask</h2><p>Upload a front-facing photo. This uses the original face mesh, not the cartoon head.</p><input id="photo" type="file" accept="image/*"><div id="view"><img id="photoPreview" alt="Uploaded face photo preview"></div><p id="reply" aria-live="polite"></p><textarea id="words" placeholder="Talk to Rebel…"></textarea><button id="ask" disabled>Talk to Rebel</button><button id="mic" disabled>🎙 Talk by voice</button><button id="speak" hidden disabled>Speak</button><button id="stop">Stop</button><label>Mask visibility <input id="maskOpacity" type="range" min="0" max="1" step=".01" value=".72"></label><label>Show skull <input id="showSkull" type="checkbox" style="width:auto" checked></label><label>Jaw opening <input id="jawControl" type="range" min="0" max="1" step=".01" value="0"></label><label>Lip rounding <input id="lipControl" type="range" min="0" max="1" step=".01" value="0"></label><button id="jawDemo">Animate jaw</button><p id="hint">Face vertices are anchored to the cranium and mandible. AI speech requires the existing Rebel Connect backend.</p><p id="status">Upload a front-facing photo to build your mask.</p><script>window.addEventListener("error",e=>document.getElementById("status").textContent="Startup error: "+(e.message||"module failed"));window.addEventListener("unhandledrejection",e=>document.getElementById("status").textContent="Startup error: "+e.reason);</script><script type="module">
+<!doctype html><html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Rebel Human — Photo Face Jaw Lab</title><style>body{margin:0; background:#10141e;color:white;font:16px system-ui;max-width:600px;margin:auto;padding:16px}#view{height:380px;background:#253047;border-radius:16px;overflow:hidden;position:relative}#photoPreview{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:none;pointer-events:none;z-index:2}#view canvas{position:relative;z-index:1}input,textarea,button{box-sizing:border-box;width:100%;padding:12px;margin:8px 0;font:inherit}button{background:#5746d8;color:white;border:0;border-radius:10px}</style><a href="/" style="color:white">Back to Connect</a><h2>Rebel Human — 3D Skull + Photo Mask</h2><p>Upload a front-facing photo. This uses the original face mesh, not the cartoon head.</p><input id="photo" type="file" accept="image/*"><div id="view"><img id="photoPreview" alt="Uploaded face photo preview"></div><p id="reply" aria-live="polite"></p><textarea id="words" placeholder="Talk to Rebel…"></textarea><button id="ask" disabled>Talk to Rebel</button><button id="mic" disabled>🎙 Talk by voice</button><button id="speak" hidden disabled>Speak</button><button id="stop">Stop</button><label>Mask visibility <input id="maskOpacity" type="range" min="0" max="1" step=".01" value=".72"></label><label>Show skull <input id="showSkull" type="checkbox" style="width:auto" checked></label><label>Jaw opening (rotation + forward slide) <input id="jawControl" type="range" min="0" max="1" step=".01" value="0"></label><label>Lip rounding <input id="lipControl" type="range" min="0" max="1" step=".01" value="0"></label><button id="jawDemo">Animate jaw</button><button id="skullInspect">Inspect skull only (side view)</button><button id="maskInspect">Skull + attached photo mask</button><button id="faceInspect">Photo mask only</button><p id="hint">The lower jaw rotates and glides forward at its joints. Use “Inspect skull only” to check the mandible and lower teeth before adding a photo. AI speech requires the existing Rebel Connect backend.</p><p id="status">Upload a front-facing photo to build your mask.</p><script>window.addEventListener("error",e=>document.getElementById("status").textContent="Startup error: "+(e.message||"module failed"));window.addEventListener("unhandledrejection",e=>document.getElementById("status").textContent="Startup error: "+e.reason);</script><script type="module">
 document.getElementById('status').textContent='Loading 3D engine…';try {
 const THREE=await import('https://esm.sh/three@0.170.0');
 const {OrbitControls}=await import('https://esm.sh/three@0.170.0/examples/jsm/controls/OrbitControls.js');
@@ -6,7 +6,14 @@ const {FaceLandmarker,FilesetResolver}=await import('https://cdn.jsdelivr.net/np
 const $=id=>document.getElementById(id),host=$('view'),status=$('status');let detector,mesh,jawPivot,skullGroup,mandibleGroup,base=[],anchorWeights=new Float32Array(0),hingeZ=0,jawHinge=new THREE.Vector3(),sourceBounds,anatomyReady=false,active=false,word='',at=0,utterance,amount=0,wide=1;const scene=new THREE.Scene(),renderer=new THREE.WebGLRenderer({antialias:true}),camera=new THREE.PerspectiveCamera(40,host.clientWidth/380,.01,100);renderer.setClearColor(0x253047,1);renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.setSize(host.clientWidth,380);host.append(renderer.domElement);camera.position.z=1.5;const controls=new OrbitControls(camera,renderer.domElement);controls.enablePan=false;const headRig=new THREE.Group();scene.add(headRig);scene.add(new THREE.HemisphereLight(0xffffff,0x777788,2.2));const keyLight=new THREE.DirectionalLight(0xffffff,2);keyLight.position.set(1,2,3);scene.add(keyLight);
 // A real anatomist-reviewed skull, with independent lower jaw and teeth.
 const boneMaterial=new THREE.MeshStandardMaterial({color:0xeee0c6,roughness:.86,side:THREE.DoubleSide});
+// Midpoint of the left and right condylar regions (GLB is in metres).
+// Opening is coupled rotation and anterior/inferior joint glide, not a door hinge.
 const hingeRaw=new THREE.Vector3(0,1.574,0.004);
+function mandiblePose(open){
+ const t=THREE.MathUtils.clamp(open,0,1);
+ const slide=t*t*(3-2*t);
+ return {angle:.40*t, glideY:-.006*slide, glideZ:.017*slide};
+}
 function fitBonesToMask(){
  if(!skullGroup||!sourceBounds)return;
  const size=sourceBounds.getSize(new THREE.Vector3());
@@ -74,7 +81,7 @@ const splitY=x=>mouthY-.012;
 const upperIdx=[],lowerIdx=[];for(let i=0;i<idx.length;i+=3){const t=idx.slice(i,i+3);const x=t.reduce((v,k)=>v+base[k*3],0)/3;const y=t.reduce((v,k)=>v+base[k*3+1],0)/3;(y<splitY(x)?lowerIdx:upperIdx).push(...t)}
 const topG=g.clone();topG.setIndex(idx);const lowG=g.clone();lowG.setIndex([]);
 const material=new THREE.MeshBasicMaterial({map:tex,side:THREE.DoubleSide,transparent:true,opacity:1,depthWrite:true});
-mesh=new THREE.Mesh(topG,material);headRig.add(mesh);preview.style.display='none';
+mesh=new THREE.Mesh(topG,material);headRig.add(mesh);preview.style.display='none';$('maskOpacity').value='.58';$('showSkull').checked=true;
 fitBonesToMask();hingeY=jawHinge.y;hingeZ=jawHinge.z;
 g.computeBoundingSphere();camera.position.set(0,0,Math.max(.55,g.boundingSphere.radius*3.8/Math.min(1,camera.aspect)));controls.target.set(0,0,0);controls.update();$('speak').disabled=false;$('ask').disabled=false;$('mic').disabled=false;status.textContent=anatomyReady?'Photo mask ready. Slide jaw to rotate mandible and stretch attached skin.':'Photo loaded, but anatomical skull has not loaded; check skull error.'}catch(e){status.textContent='Photo rig failed: '+e.message+' — original photo shown for diagnosis';$('photoPreview').style.display='block'}};
 let spokenReply='',history=[],busy=false;let ctx,analyser,source,playId=0;function pose(){if(!active||!analyser)return [0,1];const wave=new Float32Array(analyser.fftSize),spec=new Float32Array(analyser.frequencyBinCount);analyser.getFloatTimeDomainData(wave);analyser.getFloatFrequencyData(spec);const rms=Math.sqrt(wave.reduce((s,x)=>s+x*x,0)/wave.length);const level=Math.max(0,Math.min(1,(rms-.012)/.13));const hz=ctx.sampleRate/analyser.fftSize;function peak(lo,hi){let k=Math.ceil(lo/hz);for(let i=k+1;i<Math.min(spec.length,hi/hz);i++)if(spec[i]>spec[k])k=i;return k*hz}const f1=peak(250,1000),f2=peak(Math.max(1000,f1+300),3200);return [level*(.22+.48*Math.min(1,f1/850)),1+level*(f2>1800?.18:f2<1400?-.30:0)]}
@@ -87,23 +94,30 @@ renderer.setAnimationLoop(()=>{
   const driven=demoJaw?(.4+.3*Math.sin(now/180)):Math.max(a,manual);
   amount+=(driven-amount)*.2;
   const open=amount;
-  // The mandible is the only bone rotating for the jaw slider.
-  if(jawPivot)jawPivot.rotation.x=open*.48;
+  // Apply the SAME anatomical motion to the actual mandible and the photo skin.
+  // +Z is anterior on this GLB. The joint glides forwards and slightly down.
+  const motion=mandiblePose(open);
+  if(jawPivot){
+   jawPivot.rotation.x=motion.angle;
+   jawPivot.position.set(hingeRaw.x,hingeRaw.y+motion.glideY,hingeRaw.z+motion.glideZ);
+  }
   if(skullGroup)skullGroup.visible=$('showSkull').checked;
   if(mesh){
    mesh.material.opacity=+$('maskOpacity').value;
    mesh.material.depthWrite=mesh.material.opacity>.97;
    const ar=mesh.geometry.attributes.position;
    ar.array.set(base);
-   const theta=open*.48,co=Math.cos(theta),si=Math.sin(theta);
+   const theta=motion.angle,co=Math.cos(theta),si=Math.sin(theta);
+   const rigScale=skullGroup?.scale.x||1;
+   const jointDY=motion.glideY*rigScale,jointDZ=motion.glideZ*rigScale;
    // Single continuous face mesh. Upper skin stays fixed to cranium;
    // lower skin stretches towards the moving mandibular attachment points.
    for(let i=0;i<base.length/3;i++){
     const k=i*3,w=anchorWeights[i]||0;
     if(w<=0)continue;
     const dy=base[k+1]-jawHinge.y,dz=base[k+2]-jawHinge.z;
-    const ry=jawHinge.y+dy*co-dz*si;
-    const rz=jawHinge.z+dy*si+dz*co;
+    const ry=jawHinge.y+jointDY+dy*co-dz*si;
+    const rz=jawHinge.z+jointDZ+dy*si+dz*co;
     ar.array[k+1]=base[k+1]+(ry-base[k+1])*w;
     ar.array[k+2]=base[k+2]+(rz-base[k+2])*w;
    }
@@ -137,5 +151,18 @@ renderer.setAnimationLoop(()=>{
  }
 });
 async function ask(message){if(busy||!message.trim())return;busy=true;$('ask').disabled=true;status.textContent='Rebel is thinking…';try{const next=[...history,{role:'user',content:message.trim()}].slice(-16);const r=await fetch('https://rebel-connect.onrender.com/api/mask-chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({messages:next})});const d=await r.json().catch(()=>({error:r.status===401?'Session expired. Sign out and sign back into Rebel Connect.':'AI request failed ('+r.status+')'}));if(!r.ok||!d.reply)throw Error(d.error||'No AI reply');spokenReply=d.reply;const t=spokenReply.toLowerCase();perform(/^(no\b|not quite|i disagree|unfortunately)/.test(t)?'shake':/\b(wink|just kidding|only joking)\b/.test(t)?'wink':/^(yes\b|absolutely|exactly|of course|sure\b)/.test(t)?'nod':'tilt');history=[...next,{role:'assistant',content:spokenReply}];$('reply').textContent=spokenReply;$('words').value='';await $('speak').onclick()}catch(e){status.textContent=e.message}finally{busy=false;$('ask').disabled=false}}$('ask').onclick=()=>ask($('words').value);$('mic').onclick=()=>{const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;if(!Recognition){status.textContent='Voice input unavailable in this browser; type instead.';return}const rec=new Recognition();rec.lang='en-GB';rec.onresult=e=>ask(e.results[0][0].transcript);rec.onerror=e=>status.textContent='Microphone: '+e.error;rec.onstart=()=>status.textContent='Listening…';rec.start()};$('speak').onclick=async()=>{const id=++playId;try{if(source)try{source.stop()}catch{}active=false;ctx??=new AudioContext();await ctx.resume();status.textContent='Generating neural voice…';const phrase=spokenReply.trim();if(!phrase)throw Error('Enter something to say');const key=new Request(location.origin+'/mask-audio-cache/v1/'+encodeURIComponent(phrase));let cache;try{cache=await caches.open('rebel-mask-onyx-v1')}catch{}let r=await cache?.match(key);const cached=!!r;if(!r){r=await fetch('https://rebel-connect.onrender.com/api/mask-speech',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:phrase})});if(!r.ok)throw Error((await r.json().catch(()=>({}))).error||'Sign in to Rebel Connect ('+r.status+')');if(cache)try{await cache.put(key,r.clone())}catch{}}const buffer=await ctx.decodeAudioData(await r.arrayBuffer());if(id!==playId)return;analyser=ctx.createAnalyser();analyser.fftSize=2048;source=ctx.createBufferSource();source.buffer=buffer;source.connect(analyser);analyser.connect(ctx.destination);source.onended=()=>{if(id===playId){active=false;status.textContent='Ready'}};active=true;source.start();status.textContent=cached?'Speaking — saved voice':'Speaking — audio-driven mask'}catch(e){status.textContent=e.message}};$('stop').onclick=()=>{playId++;if(source)try{source.stop()}catch{}active=false};
-$('jawDemo').onclick=()=>{demoJaw=!demoJaw;$('jawDemo').textContent=demoJaw?'Stop jaw animation':'Animate jaw'};if(!anatomyReady)document.getElementById('status').textContent='Loading anatomical skull…';if(document.getElementById('photo').files.length)document.getElementById('photo').onchange();}catch(e){document.getElementById('status').textContent='3D startup failed: '+e.message;}
+$('jawDemo').onclick=()=>{demoJaw=!demoJaw;$('jawDemo').textContent=demoJaw?'Stop jaw animation':'Animate jaw'};
+function inspect(mode){
+ if(mode!=='skull'&&!mesh){status.textContent='Upload a photo first; the skull-only view is available now.';return}
+ $('showSkull').checked=mode!=='mask';
+ $('maskOpacity').value=mode==='skull'?'0':mode==='both'?'.58':'1';
+ $('photoPreview').style.display='none';
+ camera.position.set(mode==='skull'?.95:mode==='both'?.36:0,.07,mode==='skull'?1.2:mode==='both'?1.25:1.35);
+ controls.target.set(0,0,0);controls.update();
+ status.textContent=mode==='skull'?'Skull-only view: test the jaw slider or Animate jaw. Rotate with your finger.':mode==='both'?'Both layers visible: lower mask landmarks follow the mandible.':'Photo mask only: the hidden mandible still drives its lower face.';
+}
+$('skullInspect').onclick=()=>inspect('skull');
+$('maskInspect').onclick=()=>inspect('both');
+$('faceInspect').onclick=()=>inspect('mask');
+if(!anatomyReady)document.getElementById('status').textContent='Loading anatomical skull…';if(document.getElementById('photo').files.length)document.getElementById('photo').onchange();}catch(e){document.getElementById('status').textContent='3D startup failed: '+e.message;}
 </script><p style="font-size:12px;color:#afb7c5">3D anatomy: <a style="color:#cad7ff" href="https://anatomytool.org/open3dmodel-about" target="_blank">Open3Dmodel</a>, anatomy departments of Leiden UMC, UMC Utrecht, Maastricht, KU Leuven, Amsterdam UMC, Radboud UMC and Ghent. Model licensed <a style="color:#cad7ff" href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank">CC BY-SA 4.0</a>, via Anatomyca. Articulated jaw rig by Rebel Human.</p></html>
