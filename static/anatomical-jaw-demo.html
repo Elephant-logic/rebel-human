@@ -1,0 +1,24 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Rebel Human 3D Jaw</title><style>body{margin:0;background:#10131b;color:#eee;font:15px system-ui}header{padding:14px}canvas{display:block}input{width:75%}</style><header><b>Rebel Human — 3D skull and moving mandible</b><p>Drag to rotate. Jaw: <span id="degree">0</span>° <input id="jaw" type="range" min="0" max="35" value="0"> <button id="animate">Animate</button></p><small>Procedural 3D proof of concept. Facial mask fitting and speech visemes not yet implemented.</small></header><script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.1/build/three.module.js';
+import {OrbitControls} from 'https://cdn.jsdelivr.net/npm/three@0.160.1/examples/jsm/controls/OrbitControls.js';
+const scene=new THREE.Scene();scene.background=new THREE.Color('#10131b');
+const camera=new THREE.PerspectiveCamera(40,innerWidth/(innerHeight*.7),.1,100);camera.position.set(0,0,5.6);
+const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setSize(innerWidth,innerHeight*.7);document.body.append(renderer.domElement);
+scene.add(new THREE.HemisphereLight(0xffffff,0x64738a,2.6));const light=new THREE.DirectionalLight(0xffffff,2);light.position.set(3,4,5);scene.add(light);
+const orbit=new OrbitControls(camera,renderer.domElement);
+const bone=new THREE.MeshStandardMaterial({color:0xe4d5b9,roughness:.82}),tooth=new THREE.MeshStandardMaterial({color:0xfff5dc}),cavity=new THREE.MeshStandardMaterial({color:0x342b29});
+function ell(parent,x,y,z,sx,sy,sz,material){const m=new THREE.Mesh(new THREE.SphereGeometry(1,24,16),material);m.position.set(x,y,z);m.scale.set(sx,sy,sz);parent.add(m);return m}
+const head=new THREE.Group();scene.add(head);
+ell(head,0,.65,0,.95,1.12,.78,bone);
+for(const s of [-1,1]){ell(head,s*.43,.47,.71,.30,.31,.14,cavity);ell(head,s*.77,-.05,.22,.20,.36,.35,bone)}
+ell(head,0,.03,.75,.17,.24,.12,cavity);ell(head,0,-.38,.40,.65,.20,.44,bone);
+for(let i=0;i<10;i++){const x=(i-4.5)*.12;ell(head,x,-.55,.78-Math.abs(x)*.2,.06,.11,.08,tooth)}
+const jawPivot=new THREE.Group();jawPivot.position.set(0,-.4,0);scene.add(jawPivot);
+const mandible=new THREE.Group();mandible.position.y=.4;jawPivot.add(mandible);
+for(const s of [-1,1]){ell(mandible,s*.68,-.28,.14,.18,.53,.24,bone);ell(mandible,s*.46,-.70,.36,.31,.18,.23,bone)}
+ell(mandible,0,-.78,.47,.45,.21,.24,bone);
+for(let i=0;i<10;i++){const x=(i-4.5)*.11;ell(mandible,x,-.53,.73-Math.abs(x)*.15,.055,.09,.075,tooth)}
+const slider=document.querySelector('#jaw');let auto=false,t=0;document.querySelector('#animate').onclick=()=>auto=!auto;
+function frame(){requestAnimationFrame(frame);if(auto){t+=.05;slider.value=Math.round(17+16*Math.sin(t))}const degrees=+slider.value;document.querySelector('#degree').textContent=degrees;jawPivot.rotation.x=-degrees*Math.PI/180;orbit.update();renderer.render(scene,camera)}frame();
+addEventListener('resize',()=>{camera.aspect=innerWidth/(innerHeight*.7);camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight*.7)});
+</script></html>
