@@ -134,6 +134,7 @@ const visionRoot='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/w
 const visionModel='https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 $('recordMouth').onclick=async()=>{
  if(capture)return;
+ stopSpeech();
  if(!navigator.mediaDevices?.getUserMedia){showCalibration('Camera access isn’t available in this browser.');return;}
  const run={stream:null,tracker:null,raf:null,still:null,samples:{}};
  capture=run;
@@ -155,11 +156,16 @@ $('recordMouth').onclick=async()=>{
   run.tracker=tracker;
   if(capture!==run){releaseCapture(run);return;}
   const each=2650, start=performance.now()+1600;
-  let last=-Infinity, lastVideoTime=-1, previous=-2, lastFace=-Infinity;
+  let last=-Infinity, lastVideoTime=-1, previous=-2, lastFace=-Infinity, cueIndex=0,cueStart=start;
   const follow=async now=>{
    if(capture!==run)return;
    try{
-    const i=Math.floor((now-start)/each);
+    if(now>=cueStart+each && cueIndex<cues.length){
+     const n=run.samples[cues[cueIndex][0]]?.length||0;
+     if(n>=4){cueIndex++;cueStart=now;}
+     else if(now>=cueStart+each+2800)throw Error('Your face wasn’t clear for this sound. Face the camera and try again.');
+    }
+    const i=now<start?-1:cueIndex;
     if(i>=cues.length) {
      const next=calibrate(run.samples);
      const still=run.still;
@@ -176,7 +182,7 @@ $('recordMouth').onclick=async()=>{
      return;
     }
     if(i!==previous){ previous=i;showCalibration(i<0?'Get ready. Keep your face in the middle of the camera.':(i+1)+' / '+cues.length+' · '+cues[i][1]);}
-    const remaining=i<0?(start-now)/1600:1-(now-start-i*each)/each;
+    const remaining=i<0?(start-now)/1600:1-(now-cueStart)/each;
     $('mouthProgress').hidden=false;$('mouthProgress').value=Math.max(0,Math.min(1,remaining));
     if(now-last>=115 && video.readyState>=2 && video.currentTime!==lastVideoTime){
      last=now;lastVideoTime=video.currentTime;
@@ -184,7 +190,7 @@ $('recordMouth').onclick=async()=>{
      const shape=landmarks(result.faceLandmarks[0],video.videoWidth/video.videoHeight);
      if(shape) {
       lastFace=now;
-      if(i>=0 && now-start-i*each>760){
+      if(i>=0 && now-cueStart>760){
        (run.samples[cues[i][0]]??=[]).push(shape);
        if(i===0&&!mesh&&!run.still){
         run.still=document.createElement('canvas');
@@ -215,6 +221,7 @@ function stopSpeech() {
  active=false;voiceMotion=null;nativeMotion=null;
 }
 $('tryMouth').onclick=()=>{
+ if(capture)return;
  const line=$('mouthLine').value.trim() || 'Nice to meet you. Fancy a cup of tea?';
  const synth=window.speechSynthesis;
  const voices=synth?.getVoices().filter(v=>v.localService&&/^en[-_]/i.test(v.lang))||[];
@@ -248,6 +255,7 @@ function mouthAt(now, jaw) {
 }
 let gesture='',gestureAt=0,nextGesture=0;function perform(g){gesture=g;gestureAt=performance.now()}let nextLook=0,lookX=0,lookY=0,lookZ=0,turnX=0,turnY=0,turnZ=0;let renderFailed=false;
 renderer.setAnimationLoop(()=>{
+ if(capture)return;
  try{
   const now=performance.now();
   const [a]=pose();
