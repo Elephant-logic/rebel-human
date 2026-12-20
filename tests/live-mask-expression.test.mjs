@@ -44,3 +44,13 @@ test('invalid frame neither tracks nor rewrites vertices',()=>{
  const result=trackExpression(attr,base,ref,encode(p.map((v,i)=>i===33?p[263]:v)),1);
  assert.equal(result,null); assert.deepEqual(attr.array,base);
 });
+
+test('an opening during capture does not prevent the jaw from closing and reopening',()=>{
+ const q=p.map((v,i)=>i===14?[v[0],v[1]-.025,v[2]]:v);
+ const neutralOpen=prepareExpression(base,encode(q),1);
+ const attr={count:478,array:base.slice()};
+ const open=trackExpression(attr,base,neutralOpen,encode(q),1);
+ const closed=trackExpression(attr,base,neutralOpen,encode(p),1);
+ assert.ok(open.jaw>.4);
+ nearly(closed.jaw,0);
+});
