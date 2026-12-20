@@ -214,6 +214,8 @@ function cancelCapture(note) {
    setLiveJaw(0);
    fitBonesToMask();
    camera.position.copy(run.previousView.position); controls.target.copy(run.previousView.target);
+   $('maskOpacity').value=run.previousView.opacity;
+   $('showSkull').checked=run.previousView.showSkull;
    controls.update();
   }
   headRig.visible=true;
@@ -288,7 +290,12 @@ async function openCamera(live){
           run.raf=requestAnimationFrame(track);
           return;
          }
-         run.previousView={position:camera.position.clone(),target:controls.target.clone()};
+         run.previousView={
+          position:camera.position.clone(),target:controls.target.clone(),
+          opacity:$('maskOpacity').value,showSkull:$('showSkull').checked
+         };
+         $('maskOpacity').value='1';
+         $('showSkull').checked=true;
          const radius=run.liveMask.mesh.geometry.boundingSphere.radius;
          camera.position.set(0,0,Math.max(.30,radius*3.8/Math.min(1,camera.aspect)));
          controls.target.set(0,0,0);controls.update();
@@ -544,8 +551,19 @@ function inspect(mode){
  $('showSkull').checked=mode!=='mask';
  $('maskOpacity').value=mode==='skull'?'0':mode==='both'?'.58':'1';
  $('photoPreview').style.display='none';
- camera.position.set(mode==='skull'?.95:mode==='both'?.36:0,.07,mode==='skull'?1.2:mode==='both'?1.25:1.35);
+ if(capture?.liveMask){
+  const radius=capture.liveMask.mesh.geometry.boundingSphere.radius;
+  const distance=Math.max(.30,radius*3.8/Math.min(1,camera.aspect));
+  const angle=mode==='skull'?.67:mode==='both'?.46:0;
+  camera.position.set(Math.sin(angle)*distance,.05*distance,Math.cos(angle)*distance);
+ }else{
+  camera.position.set(mode==='skull'?.95:mode==='both'?.36:0,.07,mode==='skull'?1.2:mode==='both'?1.25:1.35);
+ }
  controls.target.set(0,0,0);controls.update();
+ if(capture?.liveMask){
+  status.textContent=mode==='skull'?'Live skull only.':mode==='both'?'Live skull and mask. Use Skull depth to adjust the fit.':'Live mask only.';
+  return;
+ }
  status.textContent=mode==='skull'?'Skull-only view: test the jaw slider or Animate jaw. Rotate with your finger.':mode==='both'?'Both layers visible: lower mask landmarks follow the mandible.':'Photo mask only: the hidden mandible still drives its lower face.';
 }
 $('skullInspect').onclick=()=>inspect('skull');
