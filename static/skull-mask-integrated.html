@@ -1,4 +1,4 @@
-<!doctype html><html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Rebel Human — Photo Face Jaw Lab</title><style>body{margin:0; background:#10141e;color:white;font:16px system-ui;max-width:600px;margin:auto;padding:16px}#view{height:380px;background:#253047;border-radius:16px;overflow:hidden;position:relative}#photoPreview{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:none;pointer-events:none;z-index:2}#view canvas{position:relative;z-index:1}input,textarea,button{box-sizing:border-box;width:100%;padding:12px;margin:8px 0;font:inherit}button{background:#5746d8;color:white;border:0;border-radius:10px}</style><a href="/" style="color:white">Back to Connect</a><h2>Rebel Human — 3D Skull + Photo Mask</h2><p>Upload a front-facing photo. This uses the original face mesh, not the cartoon head.</p><input id="photo" type="file" accept="image/*"><div id="view"><img id="photoPreview" alt="Uploaded face photo preview"></div><details id="mouthSetup"><summary>Calibrate the mask’s mouth</summary>
+<!doctype html><html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Rebel Human — Photo Face Jaw Lab</title><style>body{margin:0; background:#10141e;color:white;font:16px system-ui;max-width:600px;margin:auto;padding:16px}#view{height:380px;background:#253047;border-radius:16px;overflow:hidden;position:relative}#photoPreview{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:none;pointer-events:none;z-index:2}#view canvas{position:relative;z-index:1}input,textarea,button{box-sizing:border-box;width:100%;padding:12px;margin:8px 0;font:inherit}button{background:#5746d8;color:white;border:0;border-radius:10px}</style><a href="/" style="color:white">Back to Connect</a><h2>Rebel Human — 3D Skull + Photo Mask</h2><p>Upload a front-facing photo. This uses the original face mesh, not the cartoon head.</p><input id="photo" type="file" accept="image/*"><div id="view"><img id="photoPreview" alt="Uploaded face photo preview"></div><button id="trackFace" disabled>Track my face</button><p id="trackStatus" role="status" hidden></p><details id="mouthSetup"><summary>Calibrate the mask’s mouth</summary>
 <p>Follow the short sound prompts once. If you don’t have a mask open, Rebel can use a still from the video to build it. The video and mouth calibration stay on this device.</p>
 <button id="recordMouth" disabled>Record video</button><button id="cancelMouth" hidden>Cancel calibration</button>
 <video id="mouthVideo" muted playsinline hidden style="width:100%;max-height:260px;object-fit:contain;transform:scaleX(-1)"></video>
@@ -79,7 +79,7 @@ async function buildSkull(){
 camera.position.set(0,0,1.5);controls.target.set(0,0,0);controls.update();
 buildSkull();
 const U=[78,191,80,81,82,13,312,311,310,415,308],L=[78,95,88,178,87,14,317,402,318,324,308],outerU=[61,185,40,39,37,0,267,269,270,409,291],outerL=[61,146,91,181,84,17,314,405,321,375,291];let centerX=0,centerY=0,mw=0,hingeY=0,mouthWeights=new Float32Array(0);let blinkAt=performance.now()+2200;let demoJaw=false;const eyes=[[159,158,157,160,161,246,163,144,145,153,154,155],[386,385,384,387,388,466,390,373,374,380,381,382]];
-async function buildPhoto(file){if(!file)return false;try{status.textContent='Building 3D mesh…';$('speak').disabled=true;cancelCapture();stopSpeech();$('recordMouth').disabled=true;$('tryMouth').disabled=true;const preview=$('photoPreview');if(preview.dataset.url)URL.revokeObjectURL(preview.dataset.url);preview.dataset.url=URL.createObjectURL(file);preview.src=preview.dataset.url;preview.style.display='block';const v=await createImageBitmap(file);if(!detector)detector=await FaceLandmarker.createFromOptions(await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/wasm'),{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task'},runningMode:'IMAGE',numFaces:1});const c=document.createElement('canvas');c.width=v.width;c.height=v.height;c.getContext('2d').drawImage(v,0,0);v.close();const detection=detector.detect(c);const p=detection.faceLandmarks?.[0];if(!p)throw Error('No face detected');const positions=[],uv=[],indices=[],aspect=c.width/c.height;
+async function buildPhoto(file, cameraRun=null){if(!file)return false;try{status.textContent='Building 3D mesh…';$('speak').disabled=true;if(!cameraRun)cancelCapture();stopSpeech();$('recordMouth').disabled=true;$('tryMouth').disabled=true;const preview=$('photoPreview');if(preview.dataset.url)URL.revokeObjectURL(preview.dataset.url);preview.dataset.url=URL.createObjectURL(file);preview.src=preview.dataset.url;preview.style.display=cameraRun?'none':'block';const v=await createImageBitmap(file);if(!detector)detector=await FaceLandmarker.createFromOptions(await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/wasm'),{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task'},runningMode:'IMAGE',numFaces:1});const c=document.createElement('canvas');c.width=v.width;c.height=v.height;c.getContext('2d').drawImage(v,0,0);v.close();const detection=detector.detect(c);const p=detection.faceLandmarks?.[0];if(cameraRun && capture!==cameraRun)return false;if(!p)throw Error('No face detected');const positions=[],uv=[],indices=[],aspect=c.width/c.height;
 for(const q of p){positions.push((q.x-.5)*aspect,-(q.y-.5),-q.z*aspect);uv.push(q.x,1-q.y)}
 // MediaPipe tessellation connections describe triangles in consecutive triples.
 const edges=FaceLandmarker.FACE_LANDMARKS_TESSELATION;if(!edges?.length)throw Error('Face triangulation unavailable');
@@ -102,12 +102,21 @@ const topG=g.clone();topG.setIndex(idx);const lowG=g.clone();lowG.setIndex([]);
 const material=new THREE.MeshBasicMaterial({map:tex,side:THREE.DoubleSide,transparent:true,opacity:1,depthWrite:true});
 mesh=new THREE.Mesh(topG,material);headRig.add(mesh);preview.style.display='none';$('maskOpacity').value='.58';$('showSkull').checked=true;
 fitBonesToMask();hingeY=jawHinge.y;hingeZ=jawHinge.z;
-g.computeBoundingSphere();camera.position.set(0,0,Math.max(.55,g.boundingSphere.radius*3.8/Math.min(1,camera.aspect)));controls.target.set(0,0,0);controls.update();$('speak').disabled=false;$('ask').disabled=false;$('mic').disabled=false;$('recordMouth').disabled=false;$('tryMouth').disabled=false;showCalibration();status.textContent=anatomyReady?'Photo mask ready. Slide jaw to rotate mandible and stretch attached skin.':'Photo loaded, but anatomical skull has not loaded; check skull error.';return true;}catch(e){status.textContent='Photo rig failed: '+e.message+' — original photo shown for diagnosis';$('photoPreview').style.display='block';return false;}finally{$('recordMouth').disabled=false;$('tryMouth').disabled=!mesh;}}
+g.computeBoundingSphere();camera.position.set(0,0,Math.max(.55,g.boundingSphere.radius*3.8/Math.min(1,camera.aspect)));controls.target.set(0,0,0);controls.update();$('speak').disabled=false;$('ask').disabled=false;$('mic').disabled=false;$('recordMouth').disabled=!!capture;$('tryMouth').disabled=!!capture;showCalibration();status.textContent=anatomyReady?'Photo mask ready. Slide jaw to rotate mandible and stretch attached skin.':'Photo loaded, but anatomical skull has not loaded; check skull error.';return true;}catch(e){status.textContent='Photo rig failed: '+e.message+' — original photo shown for diagnosis';$('photoPreview').style.display='block';return false;}finally{$('recordMouth').disabled=!!capture;$('tryMouth').disabled=!mesh||!!capture;}}
 $('photo').onchange=()=>buildPhoto($('photo').files[0]);
 let spokenReply='',history=[],busy=false;let ctx,analyser,source,playId=0;function pose(){if(!active||!analyser)return [0,1];const wave=new Float32Array(analyser.fftSize),spec=new Float32Array(analyser.frequencyBinCount);analyser.getFloatTimeDomainData(wave);analyser.getFloatFrequencyData(spec);const rms=Math.sqrt(wave.reduce((s,x)=>s+x*x,0)/wave.length);const level=Math.max(0,Math.min(1,(rms-.012)/.13));const hz=ctx.sampleRate/analyser.fftSize;function peak(lo,hi){let k=Math.ceil(lo/hz);for(let i=k+1;i<Math.min(spec.length,hi/hz);i++)if(spec[i]>spec[k])k=i;return k*hz}const f1=peak(250,1000),f2=peak(Math.max(1000,f1+300),3200);return [level*(.22+.48*Math.min(1,f1/850)),1+level*(f2>1800?.18:f2<1400?-.30:0)]}
 const calibrationKey='rebel-mask-mouth-1';
 let profile=null, capture=null, deviceSpeech=null, voiceMotion=null, nativeMotion=null;
 let currentMouth={...rest};
+function trackedMouth(shape, neutral) {
+ const clip=(v,lo,hi)=>Math.max(lo,Math.min(hi,v)), w=neutral.width;
+ return {gap:clip((shape.gap-.006)/w,0,.8),width:clip((shape.width-w)/w,-.36,.32),
+ top:clip((neutral.top-shape.top)/w,-.24,.24),bottom:clip((neutral.bottom-shape.bottom)/w,-.64,.24)};
+}
+function trackNote(note) {
+ const el=$('trackStatus');el.hidden=!note;
+ if(el.textContent!==note)el.textContent=note;
+}
 try { const saved=JSON.parse(localStorage.getItem(calibrationKey)); if(valid(saved))profile=saved; } catch {}
 function showCalibration(note) {
  $('forgetMouth').hidden=!profile;
@@ -128,26 +137,42 @@ function cancelCapture(note) {
  $('mouthFace').hidden=true;$('mouthProgress').hidden=true;
  $('cancelMouth').hidden=true;
  $('recordMouth').disabled=false;
- if(note)showCalibration(note);
+ $('trackFace').disabled=false;$('trackFace').textContent='Track my face';
+ $('tryMouth').disabled=!mesh;
+ if(run?.live){
+  video.style.cssText='width:100%;max-height:260px;object-fit:contain;transform:scaleX(-1)';
+  $('mouthProgress').before(video);
+  trackNote(note||'Face tracking stopped.');
+ }else if(note)showCalibration(note);
 }
 const visionRoot='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/wasm';
 const visionModel='https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
-$('recordMouth').onclick=async()=>{
+$('trackFace').onclick=()=>capture?.live?cancelCapture():openCamera(true);
+$('recordMouth').onclick=()=>openCamera(false);
+async function openCamera(live){
  if(capture)return;
  stopSpeech();
- if(!navigator.mediaDevices?.getUserMedia){showCalibration('Camera access isn’t available in this browser.');return;}
- const run={stream:null,tracker:null,raf:null,still:null,samples:{}};
+ const note=live?trackNote:showCalibration;
+ if(!navigator.mediaDevices?.getUserMedia){note('Camera access isn’t available in this browser.');return;}
+ const run={live,stream:null,tracker:null,raf:null,still:null,samples:{},neutral:null,pose:rest};
  capture=run;
  $('recordMouth').disabled=true;
- $('cancelMouth').hidden=false;
- showCalibration('Opening the front camera…');
+ $('tryMouth').disabled=true;
+ $('trackFace').disabled=!live;
+ if(live)$('trackFace').textContent='Stop tracking';
+ $('cancelMouth').hidden=live;
+ note('Opening the front camera…');
  try {
   const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:'user',width:{ideal:480},height:{ideal:360}}});
   run.stream=stream;
   if(capture!==run){releaseCapture(run);return;}
   const video=$('mouthVideo');
   video.srcObject=stream;video.hidden=false;
-  $('mouthFace').hidden=false;$('mouthFace').textContent='Getting the camera ready…';
+  if(live){
+   host.append(video);
+   video.style.cssText='position:absolute;right:8px;top:8px;width:23%;max-height:100px;object-fit:cover;transform:scaleX(-1);z-index:3;border-radius:8px;pointer-events:none';
+   trackNote('Getting the camera ready…');
+  }else{$('mouthFace').hidden=false;$('mouthFace').textContent='Getting the camera ready…';}
   await video.play();
   if(capture!==run)return;
   const tracker=await FaceLandmarker.createFromOptions(await FilesetResolver.forVisionTasks(visionRoot),{
@@ -155,6 +180,44 @@ $('recordMouth').onclick=async()=>{
   });
   run.tracker=tracker;
   if(capture!==run){releaseCapture(run);return;}
+  if(live){
+   let next=0,lastVideoTime=-1,lastSeen=-Infinity;
+   const track=async now=>{
+    if(capture!==run)return;
+    try {
+     if(now>=next&&video.readyState>=2&&video.currentTime!==lastVideoTime){
+      next=now+55;lastVideoTime=video.currentTime;
+      const result=tracker.detectForVideo(video,now);
+      const shape=landmarks(result.faceLandmarks[0],video.videoWidth/video.videoHeight);
+      if(shape){
+       lastSeen=now;
+       if(!run.neutral&&shape.gap<.045){
+        run.neutral=shape;
+        if(!mesh){
+         trackNote('Face detected. Building your mask…');
+         const still=document.createElement('canvas');
+         still.width=video.videoWidth;still.height=video.videoHeight;
+         still.getContext('2d').drawImage(video,0,0);
+         const blob=await new Promise(resolve=>still.toBlob(resolve,'image/png'));
+         if(capture!==run)return;
+         if(!blob||!await buildPhoto(blob,run))throw Error('Couldn’t build a mask from the camera. Try again facing straight ahead.');
+         if(capture!==run)return;
+         $('maskOpacity').value='1';$('showSkull').checked=false;
+        }
+       }
+       if(run.neutral){
+        run.pose=trackedMouth(shape,run.neutral);
+        trackNote('Face detected. Open and close your mouth to move the mask.');
+       }else trackNote('Face detected. Close your lips briefly so Rebel can set the resting position.');
+      }
+     }
+     if(now-lastSeen>450){run.pose=rest;trackNote('Look straight at the camera so Rebel can see your face.');}
+     run.raf=requestAnimationFrame(track);
+    }catch(e){if(capture===run)cancelCapture(e.message||'Live face tracking stopped.');}
+   };
+   run.raf=requestAnimationFrame(track);
+   return;
+  }
   const each=2650, start=performance.now()+1600;
   let last=-Infinity, lastVideoTime=-1, previous=-2, lastFace=-Infinity, cueIndex=0,cueStart=start;
   const follow=async now=>{
@@ -192,6 +255,8 @@ $('recordMouth').onclick=async()=>{
       lastFace=now;
       if(i>=0 && now-cueStart>760){
        (run.samples[cues[i][0]]??=[]).push(shape);
+        if(i===0 && !run.neutral && shape.gap<.045)run.neutral=shape;
+        if(run.neutral)run.pose=trackedMouth(shape,run.neutral);
        if(i===0&&!mesh&&!run.still){
         run.still=document.createElement('canvas');
         run.still.width=video.videoWidth;run.still.height=video.videoHeight;
@@ -199,7 +264,8 @@ $('recordMouth').onclick=async()=>{
        }
       }
      }
-     const signal=now-lastFace<450?'Face detected':'Face not clear. Look straight at the camera.';
+     if(now-lastFace>=450)run.pose=rest;
+      const signal=now-lastFace<450?'Face detected':'Face not clear. Look straight at the camera.';
      if($('mouthFace').textContent!==signal)$('mouthFace').textContent=signal;
     }
     run.raf=requestAnimationFrame(follow);
@@ -242,9 +308,11 @@ $('tryMouth').onclick=()=>{
  try { synth.speak(u); } catch { deviceSpeech=null; nativeMotion=null; showCalibration('The device voice couldn’t play.'); }
 };
 window.speechSynthesis?.getVoices();
-$('recordMouth').disabled=false;showCalibration();
+$('recordMouth').disabled=false;$('trackFace').disabled=false;showCalibration();
 window.addEventListener('pagehide',()=>{cancelCapture();stopSpeech();});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&capture)cancelCapture('Camera stopped when you left the page.');});
 function mouthAt(now, jaw) {
+ if(capture)return capture.pose;
  if(nativeMotion)return guessedMouth(nativeMotion.steps,nativeMotion.offset+(now-nativeMotion.clock)/1000,profile);
  if(active && profile && voiceMotion){
   const elapsed=ctx.currentTime-voiceMotion.time, estimate=voiceMotion.steps.at(-1)?.start||0;
@@ -255,15 +323,15 @@ function mouthAt(now, jaw) {
 }
 let gesture='',gestureAt=0,nextGesture=0;function perform(g){gesture=g;gestureAt=performance.now()}let nextLook=0,lookX=0,lookY=0,lookZ=0,turnX=0,turnY=0,turnZ=0;let renderFailed=false;
 renderer.setAnimationLoop(()=>{
- if(capture)return;
+ if(capture && !mesh)return;
  try{
   const now=performance.now();
   const [a]=pose();
-  const calibrated=!!(nativeMotion || (active&&profile&&voiceMotion));
+  const calibrated=!!(capture || nativeMotion || (active&&profile&&voiceMotion));
   const target=mouthAt(now,a);
   currentMouth=mix(currentMouth,target,calibrated?.52:.28);
   const manual=+$('jawControl').value;
-  const driven=demoJaw?(.4+.3*Math.sin(now/180)):Math.max(calibrated?Math.min(1,currentMouth.gap*2.2):a,manual);
+  const driven=capture?Math.min(1,currentMouth.gap*2.2):demoJaw?(.4+.3*Math.sin(now/180)):Math.max(calibrated?Math.min(1,currentMouth.gap*2.2):a,manual);
   amount+=(driven-amount)*.2;
   const open=amount;
   // Apply the SAME anatomical motion to the actual mandible and the photo skin.
@@ -293,7 +361,7 @@ renderer.setAnimationLoop(()=>{
     ar.array[k+1]=base[k+1]+(ry-base[k+1])*w;
     ar.array[k+2]=base[k+2]+(rz-base[k+2])*w;
    }
-   if(calibrated && !demoJaw && manual<.001 && mw>.0001){
+   if(calibrated && (capture || (!demoJaw && manual<.001)) && mw>.0001){
     for(let i=0;i<base.length/3;i++){
      const k=i*3,w=mouthWeights[i]||0;
      if(!w)continue;
@@ -342,7 +410,7 @@ renderer.setAnimationLoop(()=>{
   }
  }
 });
-async function ask(message){if(busy||!message.trim())return;busy=true;$('ask').disabled=true;status.textContent='Rebel is thinking…';try{const next=[...history,{role:'user',content:message.trim()}].slice(-16);const r=await fetch('https://rebel-connect.onrender.com/api/mask-chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({messages:next})});const d=await r.json().catch(()=>({error:r.status===401?'Session expired. Sign out and sign back into Rebel Connect.':'AI request failed ('+r.status+')'}));if(!r.ok||!d.reply)throw Error(d.error||'No AI reply');spokenReply=d.reply;const t=spokenReply.toLowerCase();perform(/^(no\b|not quite|i disagree|unfortunately)/.test(t)?'shake':/\b(wink|just kidding|only joking)\b/.test(t)?'wink':/^(yes\b|absolutely|exactly|of course|sure\b)/.test(t)?'nod':'tilt');history=[...next,{role:'assistant',content:spokenReply}];$('reply').textContent=spokenReply;$('words').value='';await $('speak').onclick()}catch(e){status.textContent=e.message}finally{busy=false;$('ask').disabled=false}}$('ask').onclick=()=>ask($('words').value);$('mic').onclick=()=>{const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;if(!Recognition){status.textContent='Voice input unavailable in this browser; type instead.';return}const rec=new Recognition();rec.lang='en-GB';rec.onresult=e=>ask(e.results[0][0].transcript);rec.onerror=e=>status.textContent='Microphone: '+e.error;rec.onstart=()=>status.textContent='Listening…';rec.start()};$('speak').onclick=async()=>{stopSpeech();const id=playId;try{if(source)try{source.stop()}catch{}active=false;ctx??=new AudioContext();await ctx.resume();status.textContent='Generating neural voice…';const phrase=spokenReply.trim();if(!phrase)throw Error('Enter something to say');const key=new Request(location.origin+'/mask-audio-cache/v1/'+encodeURIComponent(phrase));let cache;try{cache=await caches.open('rebel-mask-onyx-v1')}catch{}let r=await cache?.match(key);const cached=!!r;if(!r){r=await fetch('https://rebel-connect.onrender.com/api/mask-speech',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:phrase})});if(!r.ok)throw Error((await r.json().catch(()=>({}))).error||'Sign in to Rebel Connect ('+r.status+')');if(cache)try{await cache.put(key,r.clone())}catch{}}const buffer=await ctx.decodeAudioData(await r.arrayBuffer());if(id!==playId)return;analyser=ctx.createAnalyser();analyser.fftSize=2048;source=ctx.createBufferSource();source.buffer=buffer;source.connect(analyser);analyser.connect(ctx.destination);source.onended=()=>{if(id===playId){active=false;status.textContent='Ready'}};voiceMotion={steps:script(phrase),time:ctx.currentTime,duration:buffer.duration};active=true;source.start();status.textContent=cached?'Speaking — saved voice':'Speaking — audio-driven mask'}catch(e){status.textContent=e.message}};$('stop').onclick=()=>{stopSpeech();demoJaw=false;$('jawDemo').textContent='Animate jaw';status.textContent='Ready';showCalibration();};
+async function ask(message){if(busy||!message.trim())return;busy=true;$('ask').disabled=true;status.textContent='Rebel is thinking…';try{const next=[...history,{role:'user',content:message.trim()}].slice(-16);const r=await fetch('https://rebel-connect.onrender.com/api/mask-chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({messages:next})});const d=await r.json().catch(()=>({error:r.status===401?'Session expired. Sign out and sign back into Rebel Connect.':'AI request failed ('+r.status+')'}));if(!r.ok||!d.reply)throw Error(d.error||'No AI reply');spokenReply=d.reply;const t=spokenReply.toLowerCase();perform(/^(no\b|not quite|i disagree|unfortunately)/.test(t)?'shake':/\b(wink|just kidding|only joking)\b/.test(t)?'wink':/^(yes\b|absolutely|exactly|of course|sure\b)/.test(t)?'nod':'tilt');history=[...next,{role:'assistant',content:spokenReply}];$('reply').textContent=spokenReply;$('words').value='';await $('speak').onclick()}catch(e){status.textContent=e.message}finally{busy=false;$('ask').disabled=false}}$('ask').onclick=()=>ask($('words').value);$('mic').onclick=()=>{const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;if(!Recognition){status.textContent='Voice input unavailable in this browser; type instead.';return}const rec=new Recognition();rec.lang='en-GB';rec.onresult=e=>ask(e.results[0][0].transcript);rec.onerror=e=>status.textContent='Microphone: '+e.error;rec.onstart=()=>status.textContent='Listening…';rec.start()};$('speak').onclick=async()=>{stopSpeech();const id=playId;try{if(source)try{source.stop()}catch{}active=false;ctx??=new AudioContext();await ctx.resume();status.textContent='Generating neural voice…';const phrase=spokenReply.trim();if(!phrase)throw Error('Enter something to say');const key=new Request(location.origin+'/mask-audio-cache/v1/'+encodeURIComponent(phrase));let cache;try{cache=await caches.open('rebel-mask-onyx-v1')}catch{}let r=await cache?.match(key);const cached=!!r;if(!r){r=await fetch('https://rebel-connect.onrender.com/api/mask-speech',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:phrase})});if(!r.ok)throw Error((await r.json().catch(()=>({}))).error||'Sign in to Rebel Connect ('+r.status+')');if(cache)try{await cache.put(key,r.clone())}catch{}}const buffer=await ctx.decodeAudioData(await r.arrayBuffer());if(id!==playId)return;analyser=ctx.createAnalyser();analyser.fftSize=2048;source=ctx.createBufferSource();source.buffer=buffer;source.connect(analyser);analyser.connect(ctx.destination);source.onended=()=>{if(id===playId){active=false;status.textContent='Ready'}};voiceMotion={steps:script(phrase),time:ctx.currentTime,duration:buffer.duration};active=true;source.start();status.textContent=cached?'Speaking — saved voice':'Speaking — audio-driven mask'}catch(e){status.textContent=e.message}};$('stop').onclick=()=>{if(capture)cancelCapture('Camera stopped.');stopSpeech();demoJaw=false;$('jawDemo').textContent='Animate jaw';status.textContent='Ready';showCalibration();};
 $('jawDemo').onclick=()=>{demoJaw=!demoJaw;$('jawDemo').textContent=demoJaw?'Stop jaw animation':'Animate jaw'};
 function inspect(mode){
  if(mode!=='skull'&&!mesh){status.textContent='Upload a photo first; the skull-only view is available now.';return}
