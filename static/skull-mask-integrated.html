@@ -137,7 +137,32 @@ function buildLiveMask(still,points) {
  mesh.frustumCulled=false;
  return {mesh,base:geometry.attributes.position.array.slice(),reference:{points,aspect}};
 }
-function studioExpression(attribute, base, reference, points, aspect) {
+function setLiveJaw(open){
+  if(!jawPivot)return;
+  const m=mandiblePose(open);
+  jawPivot.rotation.set(m.angle,0,0);
+  jawPivot.position.set(hingeRaw.x,hingeRaw.y+m.glideY,hingeRaw.z+m.glideZ);
+ }
+ function fitLiveSkull(m){
+  if(!m||!skullGroup||!sourceBounds)return;
+  const p=m.base, span=Math.abs(p[234*3]-p[454*3]);
+  const size=sourceBounds.getSize(new THREE.Vector3()), mid=sourceBounds.getCenter(new THREE.Vector3());
+  const scale=THREE.MathUtils.clamp(span*.98/size.x,.1,10);
+  skullGroup.scale.setScalar(scale);
+  skullGroup.position.set((p[234*3]+p[454*3])/2-mid.x*scale,(p[152*3+1]+p[10*3+1])/2-mid.y*scale,0);
+  setLiveJaw(0);
+  skullGroup.updateWorldMatrix(true,true);
+  const ray=new THREE.Raycaster(), front=new THREE.Vector3(0,0,-1), gaps=[];
+  for(const i of [10,151,9,8,168,6,197,195,5,4,1,33,133,362,263,116,117,118,119,343,346,347,348,50,280,123,352]){
+   const k=i*3;
+   ray.set(new THREE.Vector3(p[k],p[k+1],2),front);
+   const hit=ray.intersectObject(skullGroup,true)[0];
+   if(hit)gaps.push(p[k+2]-hit.point.z);
+  }
+  // Place the nearest sampled bone just below the rest surface without stretching it.
+  m.skullFit={z:gaps.length?Math.min(...gaps)-span*.012:-sourceBounds.max.z*scale,span,contacts:gaps.length};
+ }
+ function studioExpression(attribute, base, reference, points, aspect) {
  const neutral=reference.points;
  if(!points || points.length!==attribute.count || neutral.length!==attribute.count)return false;
  const center=p=>[(p[234].x+p[454].x)/2,(p[234].y+p[454].y)/2,(p[234].z+p[454].z)/2];
@@ -187,11 +212,15 @@ function cancelCapture(note) {
  if(run?.live){
   if(run.liveMask){
    const m=run.liveMask.mesh;
-   scene.remove(m); m.geometry.dispose(); m.material.map.dispose(); m.material.dispose();
+   headRig.remove(m); m.geometry.dispose(); m.material.map.dispose(); m.material.dispose();
+   if(mesh)mesh.visible=true;
+   setLiveJaw(0);
+   fitBonesToMask();
    camera.position.copy(run.previousView.position); controls.target.copy(run.previousView.target);
    controls.update();
   }
   headRig.visible=true;
+   $('fitControl').hidden=true;
   $('photoPreview').style.visibility='';
   renderer.setClearColor(0x253047,1);
   video.style.cssText='width:100%;max-height:260px;object-fit:contain;transform:scaleX(-1)';
@@ -252,25 +281,29 @@ async function openCamera(live){
       if(points?.length===478&&points.every(p=>Number.isFinite(p.x)&&Number.isFinite(p.y)&&Number.isFinite(p.z))){
        lastSeen=now;
        if(!run.liveMask){
-        const mid=(points[234].x+points[454].x)/2;
-        const width=Math.abs(points[234].x-points[454].x);
-        const mouthGap=Math.abs(points[13].y-points[14].y);
-        if(width<.10||Math.abs(points[1].x-mid)>width*.19||mouthGap>width*.09*still.width/still.height){
-         trackNote('Look straight ahead and relax your mouth to start.');
+        const width=Math.abs(points[234].x-points[454].x)*still.width/still.height;
+        if(width<.02){
+         trackNote('Move closer to the camera to start tracking.');
         }else{
          run.liveMask=buildLiveMask(still,points);
          run.previousView={position:camera.position.clone(),target:controls.target.clone()};
          const radius=run.liveMask.mesh.geometry.boundingSphere.radius;
          camera.position.set(0,0,Math.max(.30,radius*3.8/Math.min(1,camera.aspect)));
          controls.target.set(0,0,0);controls.update();
-         scene.add(run.liveMask.mesh);
+         headRig.rotation.set(0,0,0);
+         if(mesh)mesh.visible=false;
+         headRig.add(run.liveMask.mesh);
+         $('fitControl').hidden=false;
         }
        }
        if(run.liveMask){
         const m=run.liveMask;
         if(studioExpression(m.mesh.geometry.attributes.position,m.base,m.reference,points,video.videoWidth/video.videoHeight)){
          reset=false;
-         trackNote('Live camera tracking is on. Your movements drive the mask; its skin is a still from this camera session.');
+         const w=Math.max(.025, Math.abs(points[78].x-points[308].x)*m.reference.aspect);
+         const startGap=Math.abs(m.reference.points[13].y-m.reference.points[14].y);
+         m.jawTarget=THREE.MathUtils.clamp((Math.abs(points[13].y-points[14].y)-startGap)/w*2.1,0,1);
+         trackNote('Live expressions are on. Turn the model to check the skull fit.');
         }
        }
       }
@@ -278,7 +311,7 @@ async function openCamera(live){
      if(now-lastSeen>450){
       if(run.liveMask&&!reset){
        const m=run.liveMask,v=m.mesh.geometry.attributes.position;
-       v.array.set(m.base);v.needsUpdate=true;reset=true;
+       v.array.set(m.base);v.needsUpdate=true;m.jawTarget=0;reset=true;
       }
       trackNote('Look straight at the camera so Rebel can see your face.');
      }
@@ -396,7 +429,21 @@ renderer.setAnimationLoop(()=>{
  if(capture && !capture.live && !mesh)return;
  try{
    if(capture?.live){
-    headRig.visible=false;
+    const m=capture.liveMask;
+    if(skullGroup)skullGroup.visible=$('showSkull').checked;
+    if(m){
+     if(!m.skullFit&&anatomyReady)fitLiveSkull(m);
+     if(m.skullFit)skullGroup.position.z=m.skullFit.z+(+$('fitDepth').value/100)*m.skullFit.span;
+     m.jaw=THREE.MathUtils.lerp(m.jaw||0,m.jawTarget||0,.27);
+     setLiveJaw(m.jaw);
+     const opacity=+$('maskOpacity').value, translucent=opacity<.997;
+     if(m.mesh.material.transparent!==translucent){
+      m.mesh.material.transparent=translucent;
+      m.mesh.material.needsUpdate=true;
+     }
+     m.mesh.material.opacity=opacity;
+     m.mesh.material.depthWrite=!translucent;
+    }
     renderer.setClearColor(0,1);
     controls.update();
     renderer.render(scene,camera);
