@@ -36,8 +36,7 @@ export function prepareExpression(base,points,aspect){
  if(!frame||base.length!==points.length*3)return null;
  const first=modelPoint(points[0],aspect);
  return {frame, neutral:points.map(p=>relative(modelPoint(p,aspect),frame)),
-  pivot:frame.origin.map((o,i)=>o-first[i]+base[i]),
-  mouth:mouthRatio(points,aspect,frame)};
+  pivot:frame.origin.map((o,i)=>o-first[i]+base[i])};
 }
 export function trackExpression(attribute,base,reference,points,aspect){
  const frame=upperFaceFrame(points,aspect);
@@ -55,5 +54,5 @@ export function trackExpression(attribute,base,reference,points,aspect){
  }
  attribute.needsUpdate=true;
  const {gap,width}=mouthRatio(points,aspect,frame);
- return {pose:frame.axis, jaw:Math.max(0,Math.min(1,(gap-reference.mouth.gap)/width*2.1))};
+ return {pose:frame.axis, jaw:Math.max(0,Math.min(1,(gap/width-.022)*2.1))};
 }
