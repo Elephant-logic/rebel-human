@@ -12,6 +12,7 @@
 </details><p id="reply" aria-live="polite"></p><textarea id="words" placeholder="Talk to Rebel…"></textarea><button id="ask" disabled>Talk to Rebel</button><button id="mic" disabled>🎙 Talk by voice</button><button id="speak" hidden disabled>Speak</button><button id="stop">Stop</button><label>Mask visibility <input id="maskOpacity" type="range" min="0" max="1" step=".01" value=".72"></label><label>Show skull <input id="showSkull" type="checkbox" style="width:auto" checked></label><label>Jaw opening (rotation + forward slide) <input id="jawControl" type="range" min="0" max="1" step=".01" value="0"></label><label>Lip rounding <input id="lipControl" type="range" min="0" max="1" step=".01" value="0"></label><button id="jawDemo">Animate jaw</button><button id="skullInspect">Inspect skull only (side view)</button><button id="maskInspect">Skull + attached photo mask</button><button id="faceInspect">Photo mask only</button><p id="hint">The lower jaw rotates and glides forward at its joints. Use “Inspect skull only” to check the mandible and lower teeth before adding a photo. AI speech requires the existing Rebel Connect backend.</p><p id="status">Upload a front-facing photo to build your mask.</p><script>window.addEventListener("error",e=>document.getElementById("status").textContent="Startup error: "+(e.message||"module failed"));window.addEventListener("unhandledrejection",e=>document.getElementById("status").textContent="Startup error: "+e.reason);</script><script type="module">
 document.getElementById('status').textContent='Loading 3D engine…';try {
 const THREE=await import('https://esm.sh/three@0.170.0');
+const {prepareExpression,trackExpression}=await import('./live-mask-expression.mjs');
 const {OrbitControls}=await import('https://esm.sh/three@0.170.0/examples/jsm/controls/OrbitControls.js');
 const { cues, landmarks, calibrate, valid, rest, mouth, mix, script, guessedMouth }=await import('./mouth-calibration.mjs');
 const {FaceLandmarker,FilesetResolver}=await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/+esm');
@@ -135,7 +136,9 @@ function buildLiveMask(still,points) {
  const texture=new THREE.CanvasTexture(still);texture.colorSpace=THREE.SRGBColorSpace;
  const mesh=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({map:texture,side:THREE.DoubleSide}));
  mesh.frustumCulled=false;
- return {mesh,base:geometry.attributes.position.array.slice(),reference:{points,aspect}};
+ const base=geometry.attributes.position.array.slice(), expression=prepareExpression(base,points,aspect);
+  if(!expression){geometry.dispose();texture.dispose();mesh.material.dispose();return null;}
+  return {mesh,base,expression,rotation:new THREE.Quaternion(),pivot:new THREE.Vector3(...expression.pivot)};
 }
 function setLiveJaw(open){
   if(!jawPivot)return;
@@ -151,39 +154,31 @@ function setLiveJaw(open){
   skullGroup.scale.setScalar(scale);
   skullGroup.position.set((p[234*3]+p[454*3])/2-mid.x*scale,(p[152*3+1]+p[10*3+1])/2-mid.y*scale,0);
   setLiveJaw(0);
+  // Fit in the shared rig's local frame, even if the first rendered frame turned.
   skullGroup.updateWorldMatrix(true,true);
+  const frameRotation=headRig.getWorldQuaternion(new THREE.Quaternion());
+  const toRig=headRig.matrixWorld.clone().invert();
   const ray=new THREE.Raycaster(), front=new THREE.Vector3(0,0,-1), gaps=[];
   for(const i of [10,151,9,8,168,6,197,195,5,4,1,33,133,362,263,116,117,118,119,343,346,347,348,50,280,123,352]){
    const k=i*3;
-   ray.set(new THREE.Vector3(p[k],p[k+1],2),front);
+   ray.set(headRig.localToWorld(new THREE.Vector3(p[k],p[k+1],2)),front.clone().applyQuaternion(frameRotation));
    const hit=ray.intersectObject(skullGroup,true)[0];
-   if(hit)gaps.push(p[k+2]-hit.point.z);
+   if(hit)gaps.push(p[k+2]-hit.point.clone().applyMatrix4(toRig).z);
   }
   // Place the nearest sampled bone just below the rest surface without stretching it.
   m.skullFit={z:gaps.length?Math.min(...gaps)-span*.012:-sourceBounds.max.z*scale,span,contacts:gaps.length};
  }
- function studioExpression(attribute, base, reference, points, aspect) {
- const neutral=reference.points;
- if(!points || points.length!==attribute.count || neutral.length!==attribute.count)return false;
- const center=p=>[(p[234].x+p[454].x)/2,(p[234].y+p[454].y)/2,(p[234].z+p[454].z)/2];
- const n=center(neutral),m=center(points);
- const width=(p,a)=>Math.hypot((p[234].x-p[454].x)*a,p[234].y-p[454].y);
- const span=width(points,aspect/reference.aspect), refSpan=width(neutral,1);
- if(!Number.isFinite(span+refSpan) || span<.015 || refSpan<.015)return false;
- const scale=refSpan/span, arr=attribute.array;
- for(let i=0;i<attribute.count;i++){
-  const k=i*3,q=points[i],v=neutral[i];
-  const dx=(q.x-m[0])*aspect*scale-(v.x-n[0])*reference.aspect;
-  const dy=-((q.y-m[1])*scale-(v.y-n[1]));
-  const dz=-((q.z-m[2])*aspect*scale-(v.z-n[2])*reference.aspect);
-  arr[k]=arr[k]*.55+(base[k]+dx)*.45;
-  arr[k+1]=arr[k+1]*.55+(base[k+1]+dy)*.45;
-  arr[k+2]=arr[k+2]*.55+(base[k+2]+dz)*.45;
+ function applyLiveHeadPose(m,pose){
+  const axes=a=>a.map(v=>new THREE.Vector3(...v));
+  const basis=new THREE.Matrix4().makeBasis(...axes(pose));
+  const neutral=new THREE.Matrix4().makeBasis(...axes(m.expression.frame.axis)).transpose();
+  const rotation=new THREE.Quaternion().setFromRotationMatrix(basis.multiply(neutral));
+  m.rotation.slerp(rotation,.45);
+  headRig.quaternion.copy(m.rotation);
+  // Keep the upper-face pivot in place while rotating the entire skull and mask.
+  headRig.position.copy(m.pivot).sub(m.pivot.clone().applyQuaternion(m.rotation));
  }
- attribute.needsUpdate=true;
- return true;
-}
-function trackNote(note) {
+ function trackNote(note) {
  const el=$('trackStatus');el.hidden=!note;
  if(el.textContent!==note)el.textContent=note;
 }
@@ -213,6 +208,8 @@ function cancelCapture(note) {
   if(run.liveMask){
    const m=run.liveMask.mesh;
    headRig.remove(m); m.geometry.dispose(); m.material.map.dispose(); m.material.dispose();
+   headRig.position.set(0,0,0);
+   headRig.rotation.set(0,0,0);
    if(mesh)mesh.visible=true;
    setLiveJaw(0);
    fitBonesToMask();
@@ -286,6 +283,11 @@ async function openCamera(live){
          trackNote('Move closer to the camera to start tracking.');
         }else{
          run.liveMask=buildLiveMask(still,points);
+         if(!run.liveMask){
+          trackNote('Look towards the camera to start tracking.');
+          run.raf=requestAnimationFrame(track);
+          return;
+         }
          run.previousView={position:camera.position.clone(),target:controls.target.clone()};
          const radius=run.liveMask.mesh.geometry.boundingSphere.radius;
          camera.position.set(0,0,Math.max(.30,radius*3.8/Math.min(1,camera.aspect)));
@@ -298,11 +300,11 @@ async function openCamera(live){
        }
        if(run.liveMask){
         const m=run.liveMask;
-        if(studioExpression(m.mesh.geometry.attributes.position,m.base,m.reference,points,video.videoWidth/video.videoHeight)){
+        const result=trackExpression(m.mesh.geometry.attributes.position,m.base,m.expression,points,video.videoWidth/video.videoHeight);
+        if(result){
          reset=false;
-         const w=Math.max(.025, Math.abs(points[78].x-points[308].x)*m.reference.aspect);
-         const startGap=Math.abs(m.reference.points[13].y-m.reference.points[14].y);
-         m.jawTarget=THREE.MathUtils.clamp((Math.abs(points[13].y-points[14].y)-startGap)/w*2.1,0,1);
+         m.jawTarget=result.jaw;
+         applyLiveHeadPose(m,result.pose);
          trackNote('Live expressions are on. Turn the model to check the skull fit.');
         }
        }
@@ -311,7 +313,8 @@ async function openCamera(live){
      if(now-lastSeen>450){
       if(run.liveMask&&!reset){
        const m=run.liveMask,v=m.mesh.geometry.attributes.position;
-       v.array.set(m.base);v.needsUpdate=true;m.jawTarget=0;reset=true;
+       v.array.set(m.base);v.needsUpdate=true;m.jawTarget=0;
+       m.rotation.identity();headRig.position.set(0,0,0);headRig.rotation.set(0,0,0);reset=true;
       }
       trackNote('Look straight at the camera so Rebel can see your face.');
      }
